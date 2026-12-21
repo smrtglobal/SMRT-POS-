@@ -31,15 +31,63 @@ jobs:
             flutter create --platforms=android --org com.smrtglobal.pos --project-name sinhala_pos_58mm .
           fi
 
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            if ! grep -q "BLUETOOTH_CONNECT" "$MANIFEST"; then
-              sed -i 's|<application|    <uses-permission android:name="android.permission.BLUETOOTH" />\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />\n    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n\n    <application|' "$MANIFEST"
-            fi
-            if ! grep -q "flutterEmbedding" "$MANIFEST"; then
-              sed -i 's|</application>|        <meta-data android:name="flutterEmbedding" android:value="2" />\n    </application>|' "$MANIFEST"
-            fi
-          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          if not manifest_path.exists():
+              raise SystemExit(0)
+
+          ANDROID_NS = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", ANDROID_NS)
+
+          tree = ET.parse(manifest_path)
+          root = tree.getroot()
+
+          needed_perms = [
+              ("android.permission.BLUETOOTH", None),
+              ("android.permission.BLUETOOTH_ADMIN", None),
+              ("android.permission.BLUETOOTH_SCAN", "neverForLocation"),
+              ("android.permission.BLUETOOTH_CONNECT", None),
+              ("android.permission.ACCESS_FINE_LOCATION", None),
+          ]
+
+          existing_perms = {
+              el.attrib.get(f"{{{ANDROID_NS}}}name")
+              for el in root.findall("uses-permission")
+          }
+
+          insert_idx = 0
+          for perm_name, uses_flag in needed_perms:
+              if perm_name not in existing_perms:
+                  attrib = {f"{{{ANDROID_NS}}}name": perm_name}
+                  if uses_flag:
+                      attrib[f"{{{ANDROID_NS}}}usesPermissionFlags"] = uses_flag
+                  elem = ET.Element("uses-permission", attrib)
+                  root.insert(insert_idx, elem)
+                  insert_idx += 1
+
+          app = root.find("application")
+          if app is not None:
+              found_embedding = False
+              for meta in app.findall("meta-data"):
+                  if meta.attrib.get(f"{{{ANDROID_NS}}}name") == "flutterEmbedding":
+                      meta.attrib[f"{{{ANDROID_NS}}}value"] = "2"
+                      found_embedding = True
+              if not found_embedding:
+                  meta = ET.SubElement(
+                      app,
+                      "meta-data",
+                      {
+                          f"{{{ANDROID_NS}}}name": "flutterEmbedding",
+                          f"{{{ANDROID_NS}}}value": "2",
+                      },
+                  )
+
+          ET.indent(tree, space="    ")
+          tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+          PY
 
       - name: Install dependencies
         run: flutter pub get
