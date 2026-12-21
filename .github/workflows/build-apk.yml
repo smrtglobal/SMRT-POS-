@@ -1,27 +1,64 @@
-      - name: Ensure Android v2 embedding
+name: Build Sinhala POS APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+
+      - name: Scaffold Android files if missing
         run: |
-          if [ ! -f "android/app/src/main/AndroidManifest.xml" ]; then
+          if [ ! -f "android/app/build.gradle" ] && [ ! -f "android/app/build.gradle.kts" ]; then
             flutter create --platforms=android --org com.smrtglobal.pos --project-name sinhala_pos_58mm .
           fi
+
+      - name: Inject Bluetooth permissions into AndroidManifest.xml
+        run: |
           python3 - <<'EOF'
           from pathlib import Path
           manifest = Path("android/app/src/main/AndroidManifest.xml")
-          text = manifest.read_text(encoding="utf-8")
-
-          perms = """
+          if manifest.exists():
+              text = manifest.read_text(encoding="utf-8")
+              perms = """
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-          """.strip()
-
-          if "BLUETOOTH_CONNECT" not in text and "<application" in text:
-              text = text.replace("<application", perms + "\n    <application", 1)
-
-          meta = '<meta-data android:name="flutterEmbedding" android:value="2" />'
-          if "flutterEmbedding" not in text and "</application>" in text:
-              text = text.replace("</application>", f"        {meta}\n    </application>", 1)
-
-          manifest.write_text(text, encoding="utf-8")
+              """.strip()
+              if "BLUETOOTH_CONNECT" not in text and "<application" in text:
+                  text = text.replace("<application", perms + "\n    <application", 1)
+                  manifest.write_text(text, encoding="utf-8")
           EOF
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Build Release APK
+        run: flutter build apk --release
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sinhala-pos-58mm-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
