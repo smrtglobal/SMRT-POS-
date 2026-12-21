@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repo
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Java
@@ -25,32 +25,58 @@ jobs:
           flutter-version: '3.24.0'
           channel: 'stable'
 
-      - name: Scaffold Android files if missing
+      - name: Ensure Android v2 embedding and project files
         run: |
           if [ ! -f "android/app/build.gradle" ] && [ ! -f "android/app/build.gradle.kts" ]; then
             flutter create --platforms=android --org com.smrtglobal.pos --project-name sinhala_pos_58mm .
           fi
 
-      - name: Inject Bluetooth permissions into AndroidManifest.xml
-        run: |
           python3 - <<'EOF'
           from pathlib import Path
+          import re
+
+          # 1. Remove any legacy v1 MainActivity / v1 embedding references if present
+          for p in Path("android/app/src").rglob("MainActivity.*"):
+              content = p.read_text(encoding="utf-8", errors="ignore")
+              if "io.flutter.app.FlutterActivity" in content:
+                  p.write_text(
+                      """package com.smrtglobal.pos
+
+          import io.flutter.embedding.android.FlutterActivity
+
+          class MainActivity : FlutterActivity()
+          """,
+                      encoding="utf-8",
+                  )
+
+          # 2. Ensure AndroidManifest.xml has Bluetooth permissions and v2 embedding meta-data
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           if manifest.exists():
               text = manifest.read_text(encoding="utf-8")
-              perms = """
-    <uses-permission android:name="android.permission.BLUETOOTH" />
+
+              perms = """    <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-              """.strip()
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />"""
+
               if "BLUETOOTH_CONNECT" not in text and "<application" in text:
-                  text = text.replace("<application", perms + "\n    <application", 1)
-                  manifest.write_text(text, encoding="utf-8")
+                  text = text.replace("<application", perms + "\n\n    <application", 1)
+
+              if 'android:name="flutterEmbedding"' in text:
+                  text = re.sub(
+                      r'(<meta-data\s+android:name="flutterEmbedding"\s+android:value=")[^"]*(")',
+                      r'\g<1>2\g<2>',
+                      text,
+                  )
+              elif "</application>" in text:
+                  meta = '        <meta-data android:name="flutterEmbedding" android:value="2" />'
+                  text = text.replace("</application>", f"{meta}\n    </application>", 1)
+
+              manifest.write_text(text, encoding="utf-8")
           EOF
 
-      - name: Get packages
+      - name: Install dependencies
         run: flutter pub get
 
       - name: Build Release APK
